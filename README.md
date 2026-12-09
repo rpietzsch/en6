@@ -38,3 +38,16 @@ Settings → Pages → Source: *Deploy from a branch* → `main` / `/ (root)`.
 
 ## Klasse 8 (Grammatik)
 Oben auf der Startseite wechselt ein Schalter zwischen **Klasse 6** (Vokabeln, Verben) und **Klasse 8**. Für Klasse 8 gibt es Grammatik-Einheiten (`data/grammar8.json`, erzeugt mit `tools/build_grammar8.py`). Aktuell: *present perfect progressive mit for und since* – 5 Regelkarten (eigene Formulierungen) und 99 Aufgaben in acht Arten: Wörter ordnen, Verbgruppe einsetzen, for/since wählen, Tätigkeit oder Ergebnis wählen, Deutsch → Englisch übersetzen, Fehler finden, Satzhälften verbinden (for/since + Ende), Fragen bilden. Die Aufgaben sind eigenständig formuliert und lehnen sich nur thematisch an ein Übungsblatt an. Tippantworten akzeptieren Kurzformen (`'ve`, `hasn't`) und mehrere Lösungsvarianten. Wiederholung nach dem 1-3-7-14-30-Tage-Plan, Fehler kommen in derselben Runde nochmal; Filter nach Aufgabenart.
+
+## Deep-Links
+Klasse und Übungseinheit stehen in der Adresse (`#/…`), die Browser-Zurück-Taste funktioniert, und Links lassen sich teilen:
+
+| Link | Ziel |
+|---|---|
+| `#/6` · `#/8` | Startseite Klasse 6 / Klasse 8 |
+| `#/6/verben` · `#/6/verben/learn` · `/mix` · `/test` | Unregelmäßige Verben: Menü bzw. direkt ein Modus |
+| `#/6/access1` · `#/6/tagesrunde` · `#/6/wortliste` | Access 1 festigen · Tagesrunde · Wortliste |
+| `#/8/ppp` · `#/8/ppp/learn` · `#/8/ppp/practice` | Grammatik present perfect progressive: Menü, Regeln, Üben |
+| `#/einstellungen` | Einstellungen |
+
+Ohne Adresszusatz öffnet sich die zuletzt gewählte Klasse. Neue Einheiten bekommen ihren Link über die `id` in `data/grammar8.json`.

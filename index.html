@@ -257,6 +257,7 @@ function bindGrade() { document.querySelectorAll(".seg [data-g]").forEach(b => b
 function home() {
   sess = null; load();
   if (S.settings.grade === 8) return home8();
+  setRoute("/6");
   const sc = scoped(), learned = sc.filter(w => card(w.id).box >= 0).length;
   const a1All = a1Words([]), a1Total = a1All.length, a1Due = a1All.filter(w => card(w.id).box >= 0 && card(w.id).due <= today()).length;
   const due = dueIds().length, prob = sc.filter(w => isProblem(w.id)).length;
@@ -293,6 +294,7 @@ function home() {
 }
 
 function a1Menu() {
+  setRoute("/6/access1");
   const sel = S.settings.a1Units || [];
   app.innerHTML = `<div class="top"><button class="ghost" id="bBack">← Zurück</button></div><h1>Access 1 festigen</h1>
     <p class="mute">Wörter aus den Vocabulary Action Sheets von Access 1 (Klasse 5). Ohne Auswahl kommen alle Units dran. Neue Wörter werden direkt abgefragt: Was sitzt, wandert in längere Abstände.</p>
@@ -322,6 +324,7 @@ function startSimple(title, ids, msg, mode) {
 function startDay() {
   const sc = scoped();
   if (!sc.length) { alert("Im Lernbereich sind keine Wörter. Bitte die Einstellungen prüfen."); return; }
+  setRoute("/6/tagesrunde");
   const due = shuffle(dueIds()).slice(0, 15);
   const fresh = newIdsForToday();
   const steps = [];
@@ -466,7 +469,7 @@ const vPool = () => VERBS.filter(v => vSel().includes(vPattern(v)));
 const vSay = v => speak([v.base, v.past, v.pp].join(", ").replace(/\//g, " or "));
 
 function verbMenu() {
-  sess = null;
+  sess = null; setRoute("/6/verben");
   const t = today(), sel = S.settings.vGroups || (S.settings.vGroups = []);
   const pool = vPool(), learned = pool.filter(v => card(vKey(v.base)).box >= 0).length;
   const due = pool.filter(v => { const c = card(vKey(v.base)); return c.box >= 0 && c.due <= t; }).length;
@@ -515,6 +518,7 @@ function mixOrder(picks) {   // zufällige Reihenfolge, Testkarte immer erst nac
 }
 function startVerbs(mode) {
   if (!vPool().length) { alert("Keine Verben in dieser Auswahl."); return; }
+  setRoute("/6/verben/" + mode);
   const picks = pickVerbs(mode === "learn" ? 12 : 10);
   const steps = mode === "learn" ? picks.map(v => ({ type: "vlearn", base: v.base })) : mode === "test" ? picks.map(v => ({ type: "verb", base: v.base, blanks: pickBlanks(card(vKey(v.base))) })) : mixOrder(picks);
   sess = { title: mode === "learn" ? "Verben lernen" : mode === "mix" ? "Verben-Mix" : "Verben-Test", steps, i: 0, right: 0, total: 0, retried: new Set() };
@@ -591,6 +595,7 @@ function gramCheck(it, val) {
 }
 
 function home8() {
+  setRoute("/8");
   app.innerHTML = `<div class="top"><div><h1>🇬🇧 Englisch-Trainer</h1><div class="mute">Klasse 8 · Grammatik</div></div><button class="ghost" id="bSet" aria-label="Einstellungen">⚙️</button></div>
     ${gradeSwitch()}
     <div class="grid">${GRAM.map(t => { const done = t.items.filter(i => card(gKey(i.id)).box >= 0).length;
@@ -601,7 +606,7 @@ function home8() {
 }
 
 function gramMenu(tid) {
-  sess = null;
+  sess = null; setRoute("/8/" + tid);
   const t = GRAM.find(x => x.id === tid), sel = S.settings.gKinds || (S.settings.gKinds = []), pool = gPool(t), now = today();
   const tried = pool.filter(i => card(gKey(i.id)).box >= 0).length, due = pool.filter(i => { const c = card(gKey(i.id)); return c.box >= 0 && c.due <= now; }).length;
   app.innerHTML = `<div class="top"><button class="ghost" id="bBack">← Zurück</button></div><h1>${esc(t.title)}</h1><div class="mute">${esc(t.subtitle)}</div>
@@ -627,6 +632,7 @@ function startGram(tid, mode) {
   const t = GRAM.find(x => x.id === tid);
   const steps = mode === "learn" ? t.rules.map((r, idx) => ({ type: "grule", tid, idx })) : pickGram(t, 10).map(i => ({ type: "gram", id: i.id }));
   if (!steps.length) { alert("Keine Aufgaben in dieser Auswahl."); return; }
+  setRoute("/8/" + tid + "/" + mode);
   sess = { title: mode === "learn" ? "Regeln" : "Grammatik-Übung", steps, i: 0, right: 0, total: 0, retried: new Set() };
   render();
 }
@@ -729,6 +735,7 @@ function finishGram(s, ok) {
 
 /* ---------- Wortliste ---------- */
 function list() {
+  setRoute("/6/wortliste");
   app.innerHTML = `<div class="top"><button class="ghost" id="bBack">← Zurück</button></div><h1>Wortliste</h1>
     <input type="text" id="q" placeholder="Suchen …"><label class="chk mute" style="margin:8px 0"><input type="checkbox" id="onlyP"> nur Problemwörter</label>
     <div class="card" style="padding:6px 12px"><table id="tb"></table></div>`;
@@ -751,6 +758,7 @@ function list() {
 
 /* ---------- Einstellungen ---------- */
 function settings() {
+  setRoute("/einstellungen");
   const st = S.settings, letters = [...new Set(WORDS.map(w => w.en[0].toUpperCase()))].filter(l => /[A-Z]/.test(l)).sort();
   const unitNames = Object.keys(S.units);
   app.innerHTML = `<div class="top"><button class="ghost" id="bBack">← Zurück</button></div><h1>Einstellungen</h1>
@@ -803,12 +811,32 @@ function settings() {
   $("#rst").onclick = () => { if (confirm("Wirklich den gesamten Fortschritt löschen?")) { localStorage.removeItem(KEY); load(); home(); } };
 }
 
+/* ---------- Deep-Links (#/Klasse/Bereich/Einheit) ---------- */
+// Beispiele: #/6 · #/6/verben · #/6/verben/mix · #/6/access1 · #/6/tagesrunde · #/8 · #/8/ppp · #/8/ppp/learn · #/8/ppp/practice
+function setRoute(path) { const h = "#" + path; if (location.hash !== h) { try { history.pushState(null, "", h); } catch (e) {} } }
+function route() {
+  const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+  load();
+  if (parts[0] === "einstellungen") return settings();
+  if (parts[0] === "6" || parts[0] === "8") { S.settings.grade = +parts[0]; save(); }
+  const a = parts[1], b = parts[2];
+  if (S.settings.grade === 8) {
+    if (a && GRAM.some(t => t.id === a)) return b === "learn" || b === "practice" ? startGram(a, b) : gramMenu(a);
+    return home8();
+  }
+  if (a === "verben") return ["learn", "mix", "test"].includes(b) ? startVerbs(b) : verbMenu();
+  if (a === "access1") return a1Menu();
+  if (a === "tagesrunde") return startDay();
+  if (a === "wortliste") return list();
+  return home();
+}
+
 /* ---------- Start ---------- */
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) addEventListener("load", () => { try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) {} });
 Promise.all([fetch("data/words.json").then(r => r.json()), fetch("data/words_a1.json").then(r => r.json()).catch(() => []), fetch("data/examples.json").then(r => r.json()).catch(() => ({})), fetch("data/verbs.json").then(r => r.json()).catch(() => []), fetch("data/verb_examples.json").then(r => r.json()).catch(() => ({})), fetch("data/grammar8.json").then(r => r.json()).catch(() => ({ topics: [] }))]).then(([a2, a1, ex, verbs, vex, gram]) => {
   const j = a2.concat(a1); EXAMPLES = ex; VERBS = verbs; VERB_EX = vex; GRAM = gram.topics; GITEM = Object.fromEntries(GRAM.flatMap(t => t.items.map(i => [i.id, i]))); VERB_BY = Object.fromEntries(verbs.map(v => [v.base, v]));
   WORDS = j; BY_ID = new Map(j.map(w => [w.id, w]));
-  load(); home();
+  load(); route(); addEventListener("popstate", route);
   if ("speechSynthesis" in window) speechSynthesis.getVoices();
 }).catch(() => { app.innerHTML = `<div class="card">Die Wortliste konnte nicht geladen werden.</div>`; });
 </script>
