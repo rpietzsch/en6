@@ -39,6 +39,13 @@ input:focus,textarea:focus{outline:none;border-color:var(--pri)}
 .fb.good{background:var(--okbg);color:var(--ok)}.fb.nope{background:var(--badbg);color:var(--bad)}
 .ans{font-size:1.3rem;font-weight:700}
 .ex{margin:14px 0 2px;padding:10px 12px;border-left:3px solid var(--pri);background:var(--bg);border-radius:0 10px 10px 0}.ex b{color:var(--pri)}
+.seg{display:flex;gap:4px;padding:4px;margin:10px 0;background:var(--line);border-radius:12px}.seg button{flex:1;background:transparent;color:var(--mute);padding:9px 10px}.seg button.on{background:var(--card);color:var(--pri);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.opt{display:block;width:100%;text-align:left;margin-top:8px;background:var(--card);color:var(--ink);border:2px solid var(--line);white-space:normal}.opt.right{border-color:var(--ok);background:var(--okbg)}.opt.wrong{border-color:var(--bad);background:var(--badbg)}
+.blank{display:inline-block;min-width:3.2em;border-bottom:3px solid var(--pri);text-align:center;color:var(--pri);font-weight:700;padding:0 .3em}
+.qline{font-size:1.25rem;font-weight:600;line-height:1.5;margin:.3em 0 .5em}
+.slots{min-height:3.4rem;padding:8px;border:2px dashed var(--line);border-radius:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.pool{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.wchip{padding:8px 12px;border-radius:10px;border:2px solid var(--pri);background:var(--card);color:var(--pri);font-weight:600}.wchip.used{opacity:.25}
+.rule li{margin:.45em 0}.rule ul{padding-left:1.1em;margin:.5em 0}
 .vdim{opacity:.4}
 .vex{padding:10px 0;border-top:1px solid var(--line)}.vex:first-of-type{margin-top:10px}
 .vlab{font-size:.72rem;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
@@ -85,7 +92,8 @@ function load() {
   S = Object.assign({ cards: {}, units: {}, sentences: {}, days: {},
     settings: { perDay: 10, order: "random", input: "type", scopeType: "all", letters: [], unitSel: [], forms: false },
     daily: { date: "", newIds: [] } }, s || {});
-  S.settings = Object.assign({ perDay: 10, order: "random", input: "type", scopeType: "all", letters: [], unitSel: [], forms: false }, S.settings);
+  S.settings = Object.assign({ perDay: 10, order: "random", input: "type", scopeType: "all", letters: [], unitSel: [], forms: false, grade: 6 }, S.settings);
+  if (S.settings.grade !== 8) S.settings.grade = 6;
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 const card = id => S.cards[id] || (S.cards[id] = { box: -1, due: "", right: 0, wrong: 0, streak: 0, problem: false, known: false });
@@ -243,8 +251,11 @@ const dirFor = () => Math.random() < .5 ? "en2de" : "de2en";
 const app = $("#app");
 let sess = null;   // laufende Sitzung
 
+const gradeSwitch = () => `<div class="seg" role="group" aria-label="Schuljahr"><button class="${S.settings.grade === 6 ? "on" : ""}" data-g="6">Klasse 6</button><button class="${S.settings.grade === 8 ? "on" : ""}" data-g="8">Klasse 8</button></div>`;
+function bindGrade() { document.querySelectorAll(".seg [data-g]").forEach(b => b.onclick = () => { S.settings.grade = +b.dataset.g; save(); home(); }); }
 function home() {
   sess = null; load();
+  if (S.settings.grade === 8) return home8();
   const sc = scoped(), learned = sc.filter(w => card(w.id).box >= 0).length;
   const a1All = a1Words([]), a1Total = a1All.length, a1Due = a1All.filter(w => card(w.id).box >= 0 && card(w.id).due <= today()).length;
   const due = dueIds().length, prob = sc.filter(w => isProblem(w.id)).length;
@@ -252,6 +263,7 @@ function home() {
   app.innerHTML = `
   <div class="top"><div><h1>🇬🇧 Vokabel-Trainer</h1><div class="mute">Access 2 · Klasse 6</div></div>
     <button class="ghost" id="bSet">⚙️</button></div>
+  ${gradeSwitch()}
   <div class="card stats">
     <div><b>${due}</b><span class="mute">fällig</span></div>
     <div><b>${learned}</b><span class="mute">gelernt</span></div>
@@ -268,6 +280,7 @@ function home() {
     <button class="big sec" id="bList">📚 Wortliste (${sc.length} im Lernbereich)</button>
   </div>
   <p class="mute">Heute geübt: ${t.done} Karten. Der Fortschritt wird nur in diesem Browser gespeichert.</p>`;
+  bindGrade();
   $("#bSet").onclick = settings;
   $("#bDay").onclick = startDay;
   $("#bProb").onclick = () => startSimple("Problemwörter", shuffle(sc.filter(w => isProblem(w.id)).map(w => w.id)).slice(0, 10));
@@ -340,6 +353,8 @@ function render() {
   else if (s.type === "sentence") sentence(s, head);
   else if (s.type === "verb") verbStep(s, head);
   else if (s.type === "vlearn") vlearnStep(s, head);
+  else if (s.type === "grule") gruleStep(s, head);
+  else if (s.type === "gram") gramStep(s, head);
   else ask(s, head);
   const pv = $("#bPrev"); if (pv) pv.onclick = () => { if (sess.i > 0) { sess.i--; render(); } };
   const q = $("#bQuit"); if (q) q.onclick = () => { if (confirm("Runde wirklich beenden?")) home(); };
@@ -431,7 +446,7 @@ function finish() {
   const r = sess.right, t = sess.total;
   const problems = [...new Set(sess.steps.filter(s => s.type === "ask" || s.type === "verb").map(s => s.type === "verb" ? vKey(s.base) : s.id))].filter(id => isProblem(id));
   app.innerHTML = `<h1>Geschafft! 🎉</h1><div class="card stats" style="grid-template-columns:repeat(3,1fr)">
-    <div><b>${t || sess.steps.filter(x => x.type === "vlearn").length}</b><span class="mute">${t ? "Karten" : "angesehen"}</span></div><div><b>${t ? r : "–"}</b><span class="mute">richtig</span></div><div><b>${streakDays()}🔥</b><span class="mute">Tage in Folge</span></div></div>
+    <div><b>${t || sess.steps.filter(x => x.type === "vlearn" || x.type === "grule").length}</b><span class="mute">${t ? "Karten" : "angesehen"}</span></div><div><b>${t ? r : "–"}</b><span class="mute">richtig</span></div><div><b>${streakDays()}🔥</b><span class="mute">Tage in Folge</span></div></div>
     ${problems.length ? `<div class="card"><b>Problemwörter</b><div class="mute">Diese kommen morgen wieder dran:</div><p>${problems.map(id => esc(BY_ID.has(id) ? BY_ID.get(id).en : String(id).slice(2))).join(" · ")}</p></div>` : ""}
     <p class="mute">Morgen kurz weitermachen – kleine Portionen jeden Tag wirken besser als einmal viel.</p>
     <button id="bHome">Fertig</button>`;
@@ -560,6 +575,136 @@ function finishVerb(s, ok) {
   next();
 }
 
+/* ---------- Klasse 8: Grammatik-Training ---------- */
+let GRAM = [], GITEM = {};
+const gKey = id => "g:" + id;
+const G_KINDS = { order: "Satzbau", gap: "Lücken", forsince: "for / since", form: "Tätigkeit oder Ergebnis" };
+const gPool = t => { const sel = S.settings.gKinds || []; return t.items.filter(i => !sel.length || sel.includes(i.kind)); };
+const expandC = s => s.toLowerCase().replace(/[’`´]/g, "'").replace(/\bwon't\b/g, "will not").replace(/n't\b/g, " not").replace(/'ve\b/g, " have").replace(/'s been\b/g, " has been").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+function gramCheck(it, val) {
+  const a = expandC(val); if (!a) return "wrong";
+  const alts = it.answers.map(expandC);
+  if (alts.includes(a)) return "right";
+  if (it.type === "gap" && alts.some(t => t.length >= 12 && lev(a, t) <= 1)) return "close";
+  return "wrong";
+}
+
+function home8() {
+  app.innerHTML = `<div class="top"><div><h1>🇬🇧 Englisch-Trainer</h1><div class="mute">Klasse 8 · Grammatik</div></div><button class="ghost" id="bSet" aria-label="Einstellungen">⚙️</button></div>
+    ${gradeSwitch()}
+    <div class="grid">${GRAM.map(t => { const done = t.items.filter(i => card(gKey(i.id)).box >= 0).length;
+      return `<button class="big" data-t="${esc(t.id)}">📘 ${esc(t.title)}<small>${esc(t.subtitle)} · ${done}/${t.items.length} Aufgaben geübt</small></button>`; }).join("") || `<div class="card">Die Inhalte konnten nicht geladen werden.</div>`}</div>
+    <p class="mute">Weitere Themen und Vokabeln für Klasse 8 folgen. Der Fortschritt wird nur in diesem Browser gespeichert.</p>`;
+  bindGrade(); $("#bSet").onclick = settings;
+  document.querySelectorAll("[data-t]").forEach(b => b.onclick = () => gramMenu(b.dataset.t));
+}
+
+function gramMenu(tid) {
+  sess = null;
+  const t = GRAM.find(x => x.id === tid), sel = S.settings.gKinds || (S.settings.gKinds = []), pool = gPool(t), now = today();
+  const tried = pool.filter(i => card(gKey(i.id)).box >= 0).length, due = pool.filter(i => { const c = card(gKey(i.id)); return c.box >= 0 && c.due <= now; }).length;
+  app.innerHTML = `<div class="top"><button class="ghost" id="bBack">← Zurück</button></div><h1>${esc(t.title)}</h1><div class="mute">${esc(t.subtitle)}</div>
+    <div class="grid" style="margin-top:14px">
+      <button class="big" id="bGLearn">📖 Lernen<small>${t.rules.length} Regelkarten: Bildung, for/since, Tätigkeit oder Ergebnis, typische Fehler</small></button>
+      <button class="big sec" id="bGPractice">✏️ Üben<small>10 Aufgaben gemischt · ${tried}/${pool.length} geübt · ${due} fällig</small></button>
+    </div>
+    <h2 style="margin-top:20px">Aufgabenarten</h2>
+    <div class="chips" id="chips">${Object.entries(G_KINDS).map(([k, l]) => `<button class="chip ${sel.includes(k) ? "on" : ""}" data-v="${k}">${esc(l)}</button>`).join("")}</div>
+    <p class="mute">Ohne Auswahl sind alle Aufgabenarten dabei.</p>`;
+  $("#bBack").onclick = home;
+  document.querySelectorAll("#chips .chip").forEach(b => b.onclick = () => { const a = S.settings.gKinds, v = b.dataset.v, i = a.indexOf(v); i < 0 ? a.push(v) : a.splice(i, 1); save(); gramMenu(tid); });
+  $("#bGLearn").onclick = () => startGram(tid, "learn"); $("#bGPractice").onclick = () => startGram(tid, "practice");
+}
+
+function pickGram(t, n) {   // fällige zuerst, dann Problemaufgaben, dann neue, dann der Rest
+  const pool = gPool(t), now = today(), cs = i => card(gKey(i.id));
+  const due = shuffle(pool.filter(i => cs(i).box >= 0 && cs(i).due <= now)), prob = shuffle(pool.filter(i => isProblem(gKey(i.id)) && !due.includes(i)));
+  const fresh = shuffle(pool.filter(i => cs(i).box < 0)), rest = shuffle(pool.filter(i => cs(i).box >= 0 && !due.includes(i) && !prob.includes(i)));
+  return shuffle([...new Set([...due.slice(0, 4), ...prob.slice(0, 3), ...fresh.slice(0, 6), ...rest, ...due, ...prob, ...fresh])].slice(0, n));
+}
+function startGram(tid, mode) {
+  const t = GRAM.find(x => x.id === tid);
+  const steps = mode === "learn" ? t.rules.map((r, idx) => ({ type: "grule", tid, idx })) : pickGram(t, 10).map(i => ({ type: "gram", id: i.id }));
+  if (!steps.length) { alert("Keine Aufgaben in dieser Auswahl."); return; }
+  sess = { title: mode === "learn" ? "Regeln" : "Grammatik-Übung", steps, i: 0, right: 0, total: 0, retried: new Set() };
+  render();
+}
+
+function gruleStep(s, head) {
+  const t = GRAM.find(x => x.id === s.tid), r = t.rules[s.idx];
+  app.innerHTML = head + `<div class="card rule"><span class="tag">Regel ${s.idx + 1}/${t.rules.length}</span><div class="prompt" style="font-size:1.3rem">${esc(r.title)}</div>
+    <ul>${r.points.map(p => `<li>${hl(p)}</li>`).join("")}</ul>
+    ${r.examples.map(e => `<div class="ex"><div lang="en">${esc(e[0])}</div><div class="mute" lang="de">${esc(e[1])}</div></div>`).join("")}
+    <div class="row" style="margin-top:14px">${backBtn()}<button id="bNext">Weiter</button></div></div>`;
+  $("#bNext").onclick = next;
+}
+
+const gSentence = (it, fill) => esc(it.q).replace("___", `<span class="blank">${fill ? esc(fill) : "&nbsp;&nbsp;&nbsp;"}</span>`);
+function gramStep(s, head) {
+  const it = GITEM[s.id], tag = G_KINDS[it.kind];
+  const whyHtml = it.why ? `<div class="mute" style="margin-top:6px">${hl(it.why)}</div>` : "";
+  const solution = it.type === "choice" ? it.options[it.answer] : it.answers[0];
+  if (s.done) {   // nach „Zurück“: ansehen, nicht erneut werten
+    app.innerHTML = head + `<div class="card"><span class="tag">schon beantwortet</span>${it.type === "order" ? `<div class="qline">${esc(it.answers[0])}</div>` : `<div class="qline">${gSentence(it, solution)}</div>`}${whyHtml}
+      <div class="row" style="margin-top:14px">${backBtn()}<button id="bNext">Weiter</button></div></div>`;
+    $("#bNext").onclick = next; return;
+  }
+  const finishUi = (ok, msg) => {
+    $("#gbtn").innerHTML = `${backBtn()}${ok ? "" : `<button class="sec" id="bYes">Doch richtig</button>`}<button id="bNext">Weiter</button>`;
+    $("#bNext").onclick = () => finishGram(s, ok); if ($("#bYes")) $("#bYes").onclick = () => finishGram(s, true);
+    const pv = $("#bPrev"); if (pv) pv.onclick = () => { if (sess.i > 0) { sess.i--; render(); } };
+    $("#gfb").innerHTML = msg;
+  };
+  if (it.type === "choice") {
+    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)}</span><div class="qline">${gSentence(it)}</div>
+      ${it.options.map((o, i) => `<button class="opt" data-i="${i}">${esc(o)}</button>`).join("")}<div id="gfb"></div><div class="row" id="gbtn" style="margin-top:14px">${backBtn()}</div></div>`;
+    document.querySelectorAll(".opt").forEach(b => b.onclick = () => {
+      const i = +b.dataset.i, ok = i === it.answer;
+      document.querySelectorAll(".opt").forEach(x => { x.disabled = true; x.classList.toggle("right", +x.dataset.i === it.answer); });
+      if (!ok) b.classList.add("wrong");
+      finishUi(ok, `<div class="fb ${ok ? "good" : "nope"}">${ok ? "Richtig! ✓" : "Nicht ganz."}</div>${whyHtml}`);
+    });
+  } else if (it.type === "gap") {
+    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)} · Verbgruppe einsetzen</span><div class="qline">${gSentence(it)}</div>
+      <input type="text" id="gin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="z. B. has been waiting" aria-label="Antwort">
+      <div id="gfb"></div><div class="row" id="gbtn" style="margin-top:10px">${backBtn()}<button id="bOk">Prüfen</button></div></div>`;
+    $("#gin").focus();
+    const go = () => { const v = $("#gin").value.trim(), res = gramCheck(it, v), ok = res !== "wrong";
+      $("#gin").disabled = true;
+      finishUi(ok, `<div class="fb ${ok ? "good" : "nope"}">${res === "right" ? "Richtig! ✓" : res === "close" ? "Fast – kleiner Tippfehler." : "Nicht ganz."}</div><div class="qline">${gSentence(it, it.answers[0])}</div>`); };
+    $("#bOk").onclick = go; $("#gin").addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  } else {   // order
+    const canon = it.answers[0], punct = (canon.match(/[.?!]$/) || [""])[0];
+    s.tokens = s.tokens || (() => { let t = canon.replace(/[.?!]$/, "").split(" "); if (t[0] !== "I") t[0] = t[0].toLowerCase();
+      let m; do { m = shuffle(t); } while (m.join(" ") === t.join(" ") && t.length > 1); return m; })();
+    const placed = [];
+    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)} · Wörter ordnen</span><div class="mute" style="margin:6px 0">Tippe die Wörter in der richtigen Reihenfolge an. Zum Entfernen antippen.</div>
+      <div class="slots" id="slots"></div><div class="pool" id="pool"></div><div id="gfb"></div><div class="row" id="gbtn" style="margin-top:14px">${backBtn()}<button id="bOk" disabled>Prüfen</button></div></div>`;
+    const draw = () => {
+      $("#slots").innerHTML = placed.map((ti, k) => `<button class="wchip" data-k="${k}">${esc(s.tokens[ti])}</button>`).join("") + (placed.length ? `<span class="mute">${esc(punct)}</span>` : `<span class="mute">${esc(punct) ? "Satzende: " + esc(punct) : ""}</span>`);
+      $("#pool").innerHTML = s.tokens.map((w, ti) => `<button class="wchip ${placed.includes(ti) ? "used" : ""}" data-t="${ti}" ${placed.includes(ti) ? "disabled" : ""}>${esc(w)}</button>`).join("");
+      $("#bOk").disabled = placed.length !== s.tokens.length;
+      document.querySelectorAll("#slots [data-k]").forEach(b => b.onclick = () => { placed.splice(+b.dataset.k, 1); draw(); });
+      document.querySelectorAll("#pool [data-t]").forEach(b => b.onclick = () => { placed.push(+b.dataset.t); draw(); });
+    };
+    draw();
+    $("#bOk").onclick = () => { const built = placed.map(i => s.tokens[i]).join(" ") + punct, ok = gramCheck(it, built) === "right";
+      $("#slots").querySelectorAll("button").forEach(b => b.disabled = true); $("#pool").innerHTML = "";
+      finishUi(ok, `<div class="fb ${ok ? "good" : "nope"}">${ok ? "Richtig! ✓" : "Nicht ganz."}</div><div class="mute">Lösung</div><div class="qline">${esc(canon)}</div>`); };
+  }
+}
+function finishGram(s, ok) {
+  s.done = true; sess.total++; if (ok) sess.right++;
+  const key = gKey(s.id), c = card(key);
+  if (!ok) {
+    grade(key, false); if (c.wrong >= 3) c.problem = true;
+    if (!sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "gram", id: s.id, phase: "Nochmal versuchen", retry: true }); }
+    save();
+  } else if (!s.retry) grade(key, true);
+  else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
+  next();
+}
+
 /* ---------- Wortliste ---------- */
 function list() {
   app.innerHTML = `<div class="top"><button class="ghost" id="bBack">← Zurück</button></div><h1>Wortliste</h1>
@@ -638,8 +783,8 @@ function settings() {
 
 /* ---------- Start ---------- */
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) addEventListener("load", () => { try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) {} });
-Promise.all([fetch("data/words.json").then(r => r.json()), fetch("data/words_a1.json").then(r => r.json()).catch(() => []), fetch("data/examples.json").then(r => r.json()).catch(() => ({})), fetch("data/verbs.json").then(r => r.json()).catch(() => []), fetch("data/verb_examples.json").then(r => r.json()).catch(() => ({}))]).then(([a2, a1, ex, verbs, vex]) => {
-  const j = a2.concat(a1); EXAMPLES = ex; VERBS = verbs; VERB_EX = vex; VERB_BY = Object.fromEntries(verbs.map(v => [v.base, v]));
+Promise.all([fetch("data/words.json").then(r => r.json()), fetch("data/words_a1.json").then(r => r.json()).catch(() => []), fetch("data/examples.json").then(r => r.json()).catch(() => ({})), fetch("data/verbs.json").then(r => r.json()).catch(() => []), fetch("data/verb_examples.json").then(r => r.json()).catch(() => ({})), fetch("data/grammar8.json").then(r => r.json()).catch(() => ({ topics: [] }))]).then(([a2, a1, ex, verbs, vex, gram]) => {
+  const j = a2.concat(a1); EXAMPLES = ex; VERBS = verbs; VERB_EX = vex; GRAM = gram.topics; GITEM = Object.fromEntries(GRAM.flatMap(t => t.items.map(i => [i.id, i]))); VERB_BY = Object.fromEntries(verbs.map(v => [v.base, v]));
   WORDS = j; BY_ID = new Map(j.map(w => [w.id, w]));
   load(); home();
   if ("speechSynthesis" in window) speechSynthesis.getVoices();
