@@ -43,6 +43,7 @@ input:focus,textarea:focus{outline:none;border-color:var(--pri)}
 .opt{display:block;width:100%;text-align:left;margin-top:8px;background:var(--card);color:var(--ink);border:2px solid var(--line);white-space:normal}.opt.right{border-color:var(--ok);background:var(--okbg)}.opt.wrong{border-color:var(--bad);background:var(--badbg)}
 .blank{display:inline-block;min-width:3.2em;border-bottom:3px solid var(--pri);text-align:center;color:var(--pri);font-weight:700;padding:0 .3em}
 .qline{font-size:1.25rem;font-weight:600;line-height:1.5;margin:.3em 0 .5em}
+.mrow{padding:10px 0;border-top:1px solid var(--line)}.mrow.mok{background:var(--okbg)}.mrow.mbad{background:var(--badbg)}.mselects{display:grid;gap:6px}.mselects select{padding:10px}.badc{color:var(--bad)}.okc{color:var(--ok)}
 .slots{min-height:3.4rem;padding:8px;border:2px dashed var(--line);border-radius:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.pool{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .wchip{padding:8px 12px;border-radius:10px;border:2px solid var(--pri);background:var(--card);color:var(--pri);font-weight:600}.wchip.used{opacity:.25}
 .rule li{margin:.45em 0}.rule ul{padding-left:1.1em;margin:.5em 0}
@@ -578,9 +579,9 @@ function finishVerb(s, ok) {
 /* ---------- Klasse 8: Grammatik-Training ---------- */
 let GRAM = [], GITEM = {};
 const gKey = id => "g:" + id;
-const G_KINDS = { order: "Satzbau", gap: "Lücken", forsince: "for / since", form: "Tätigkeit oder Ergebnis" };
+const G_KINDS = { order: "Satzbau", gap: "Lücken", forsince: "for / since", form: "Tätigkeit oder Ergebnis", translate: "Übersetzen", error: "Fehler finden", match: "Satzhälften", question: "Fragen bilden" };
 const gPool = t => { const sel = S.settings.gKinds || []; return t.items.filter(i => !sel.length || sel.includes(i.kind)); };
-const expandC = s => s.toLowerCase().replace(/[’`´]/g, "'").replace(/\bwon't\b/g, "will not").replace(/n't\b/g, " not").replace(/'ve\b/g, " have").replace(/'s been\b/g, " has been").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+const expandC = s => s.toLowerCase().replace(/[’`´]/g, "'").replace(/\bwon't\b/g, "will not").replace(/n't\b/g, " not").replace(/'ve\b/g, " have").replace(/'s been\b/g, " has been").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 function gramCheck(it, val) {
   const a = expandC(val); if (!a) return "wrong";
   const alts = it.answers.map(expandC);
@@ -643,9 +644,11 @@ const gSentence = (it, fill) => esc(it.q).replace("___", `<span class="blank">${
 function gramStep(s, head) {
   const it = GITEM[s.id], tag = G_KINDS[it.kind];
   const whyHtml = it.why ? `<div class="mute" style="margin-top:6px">${hl(it.why)}</div>` : "";
-  const solution = it.type === "choice" ? it.options[it.answer] : it.answers[0];
+  const solution = it.type === "choice" || it.type === "error" ? it.options[it.answer] : it.type === "match" ? "" : it.answers[0];
+  const solHtml = () => it.type === "choice" ? `<div class="qline">${gSentence(it, solution)}</div>` : it.type === "gap" ? `<div class="qline">${gSentence(it, solution)}</div>`
+    : it.type === "match" ? it.rows.map(r => `<div class="qline" style="font-size:1rem">${esc(r.begin)} <b class="okc">${esc(r.kind)}</b> ${esc(r.end)}</div>`).join("") : `<div class="qline">${esc(solution)}</div>`;
   if (s.done) {   // nach „Zurück“: ansehen, nicht erneut werten
-    app.innerHTML = head + `<div class="card"><span class="tag">schon beantwortet</span>${it.type === "order" ? `<div class="qline">${esc(it.answers[0])}</div>` : `<div class="qline">${gSentence(it, solution)}</div>`}${whyHtml}
+    app.innerHTML = head + `<div class="card"><span class="tag">schon beantwortet</span>${solHtml()}${whyHtml}
       <div class="row" style="margin-top:14px">${backBtn()}<button id="bNext">Weiter</button></div></div>`;
     $("#bNext").onclick = next; return;
   }
@@ -655,8 +658,9 @@ function gramStep(s, head) {
     const pv = $("#bPrev"); if (pv) pv.onclick = () => { if (sess.i > 0) { sess.i--; render(); } };
     $("#gfb").innerHTML = msg;
   };
-  if (it.type === "choice") {
-    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)}</span><div class="qline">${gSentence(it)}</div>
+  if (it.type === "choice" || it.type === "error") {
+    const qHtml = it.type === "error" ? `<div class="mute" style="margin-top:6px">Dieser Satz enthält einen Fehler. Welche Verbesserung ist richtig?</div><div class="qline badc">${esc(it.q)}</div>` : `<div class="qline">${gSentence(it)}</div>`;
+    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)}</span>${qHtml}
       ${it.options.map((o, i) => `<button class="opt" data-i="${i}">${esc(o)}</button>`).join("")}<div id="gfb"></div><div class="row" id="gbtn" style="margin-top:14px">${backBtn()}</div></div>`;
     document.querySelectorAll(".opt").forEach(b => b.onclick = () => {
       const i = +b.dataset.i, ok = i === it.answer;
@@ -664,15 +668,33 @@ function gramStep(s, head) {
       if (!ok) b.classList.add("wrong");
       finishUi(ok, `<div class="fb ${ok ? "good" : "nope"}">${ok ? "Richtig! ✓" : "Nicht ganz."}</div>${whyHtml}`);
     });
-  } else if (it.type === "gap") {
-    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)} · Verbgruppe einsetzen</span><div class="qline">${gSentence(it)}</div>
-      <input type="text" id="gin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="z. B. has been waiting" aria-label="Antwort">
+  } else if (it.type === "gap" || it.type === "translate" || it.type === "question") {
+    const cfg = it.type === "gap" ? { lab: "Verbgruppe einsetzen", ph: "z. B. has been waiting", body: `<div class="qline">${gSentence(it)}</div>` }
+      : it.type === "translate" ? { lab: "Ins Englische übersetzen", ph: "englischer Satz", body: `<div class="qline">${esc(it.q)}</div><div class="mute">Verben: ${esc(it.hint)}</div>` }
+      : { lab: "Frage bilden", ph: "Frage auf Englisch", body: `<div class="qline">${hl(it.q)}</div><div class="mute">Frage nach: ${esc(it.ask)}</div>` };
+    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)} · ${cfg.lab}</span>${cfg.body}
+      <input type="text" id="gin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${cfg.ph}" aria-label="Antwort" style="margin-top:8px">
       <div id="gfb"></div><div class="row" id="gbtn" style="margin-top:10px">${backBtn()}<button id="bOk">Prüfen</button></div></div>`;
     $("#gin").focus();
     const go = () => { const v = $("#gin").value.trim(), res = gramCheck(it, v), ok = res !== "wrong";
       $("#gin").disabled = true;
-      finishUi(ok, `<div class="fb ${ok ? "good" : "nope"}">${res === "right" ? "Richtig! ✓" : res === "close" ? "Fast – kleiner Tippfehler." : "Nicht ganz."}</div><div class="qline">${gSentence(it, it.answers[0])}</div>`); };
+      finishUi(ok, `<div class="fb ${ok ? "good" : "nope"}">${res === "right" ? "Richtig! ✓" : res === "close" ? "Fast – kleiner Tippfehler." : "Nicht ganz."}</div><div class="mute">Lösung</div><div class="qline">${it.type === "gap" ? gSentence(it, it.answers[0]) : esc(it.answers[0])}</div>${whyHtml}`); };
     $("#bOk").onclick = go; $("#gin").addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  } else if (it.type === "match") {
+    app.innerHTML = head + `<div class="card"><span class="tag">${esc(tag)} · Satzhälften verbinden</span><div class="mute" style="margin:6px 0">Wähle zu jedem Satzanfang for oder since und das passende Ende.</div>
+      ${it.rows.map((r, k) => `<div class="mrow" data-k="${k}"><div class="qline" style="font-size:1.05rem;margin-bottom:4px">${esc(r.begin)}</div>
+        <div class="mselects"><select data-f="k"><option value="">for / since</option><option>for</option><option>since</option></select>
+        <select data-f="e"><option value="">… Ende wählen</option>${it.endings.map((e, j) => `<option value="${j}">${esc(e)}</option>`).join("")}</select></div></div>`).join("")}
+      <div id="gfb"></div><div class="row" id="gbtn" style="margin-top:14px">${backBtn()}<button id="bOk">Prüfen</button></div></div>`;
+    $("#bOk").onclick = () => {
+      const rows = [...document.querySelectorAll(".mrow")]; const picks = rows.map(r => ({ k: r.querySelector('[data-f="k"]').value, e: r.querySelector('[data-f="e"]').value }));
+      if (picks.some(p => !p.k || p.e === "")) { $("#gfb").innerHTML = `<div class="fb nope">Bitte in jeder Zeile beides auswählen.</div>`; return; }
+      let good = 0;
+      rows.forEach((r, k) => { const ok = picks[k].k === it.rows[k].kind && it.endings[+picks[k].e] === it.rows[k].end; if (ok) good++; r.classList.add(ok ? "mok" : "mbad");
+        r.querySelectorAll("select").forEach(x => x.disabled = true);
+        if (!ok) r.insertAdjacentHTML("beforeend", `<div class="mute">Richtig: ${esc(it.rows[k].begin)} <b class="okc">${esc(it.rows[k].kind)}</b> ${esc(it.rows[k].end)}</div>`); });
+      finishUi(good === 4, `<div class="fb ${good === 4 ? "good" : "nope"}">${good === 4 ? "Alles richtig! ✓" : good + " von 4 richtig."}</div>`);
+    };
   } else {   // order
     const canon = it.answers[0], punct = (canon.match(/[.?!]$/) || [""])[0];
     s.tokens = s.tokens || (() => { let t = canon.replace(/[.?!]$/, "").split(" "); if (t[0] !== "I") t[0] = t[0].toLowerCase();

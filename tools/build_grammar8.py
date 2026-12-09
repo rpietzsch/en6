@@ -122,8 +122,88 @@ for i, (q, a) in enumerate(FORSINCE, 1):
 for i, (q, a, b, k, why) in enumerate(CHOICE, 1):
     assert q.count("___") >= 1 and k in (0, 1)
     items.append({"id": f"ppp-c{i:02d}", "type": "choice", "kind": "form", "q": q, "options": [a, b], "answer": k, "why": why})
+
+import itertools, random
+def expand(t):  # "{a|b}" -> alle Varianten
+    m = re.search(r"\{([^{}]+)\}", t)
+    if not m: return [t]
+    return [v for o in m.group(1).split("|") for v in expand(t[:m.start()] + o + t[m.end():])]
+
+TRANSLATE = [  # (deutscher Satz, Hinweis, Lösungsvarianten mit {a|b})
+ ("Ich warte seit zwanzig Minuten auf den Bus.", "wait · bus", ["I have been waiting for the bus for {twenty|20} minutes"]),
+ ("Es regnet schon seit dem Morgen.", "rain", ["It has been raining since {the|this|} morning"]),
+ ("Wie lange wohnst du schon in Köln?", "live · you", ["How long have you {been living|lived} in Cologne"]),
+ ("Sie spielt seit ihrem zehnten Geburtstag Schach.", "play · chess", ["She has {been playing|played} chess since her tenth birthday"]),
+ ("Wir sind schon seit Stunden unterwegs.", "travel", ["We have been {travelling|traveling} for hours", "We have been on the road for hours"]),
+ ("Seit wann kennst du ihn?", "know · him", ["How long have you known him", "Since when have you known him"]),
+ ("Meine Schwester telefoniert schon seit einer Stunde.", "talk · phone", ["My sister has been {talking on the phone|on the phone|phoning} for an hour"]),
+ ("Er repariert seit dem Frühstück sein Fahrrad.", "repair · bike", ["He has been {repairing|fixing} his {bike|bicycle} since breakfast"]),
+ ("Ich habe seit gestern Kopfschmerzen.", "have · headache", ["I have had a headache since yesterday"]),
+ ("Wir sind seit 2019 Freunde.", "friends", ["We have been friends since 2019"]),
+ ("Wie lange schläft das Baby schon?", "sleep · baby", ["How long has the baby {been sleeping|slept}"]),
+ ("Die Kinder spielen seit dem Mittag draußen.", "play · outside", ["The {children|kids} have been playing outside since {lunch|lunchtime|noon|midday}"]),
+ ("Ich lese seit gestern dieses Buch.", "read", ["I have been reading this book since yesterday"]),
+ ("Was habt ihr seit dem Frühstück gemacht?", "do", ["What have you been doing since breakfast"]),
+]
+TRANSLATE_WHY = {5: "„kennen“ ist ein Zustandsverb: have known, nicht „been knowing“.", 8: "„haben“ im Sinn von besitzen/empfinden ist ein Zustandsverb: have had."}
+for i, (de, hint, ans) in enumerate(TRANSLATE, 1):
+    answers = [v for a in ans for v in expand(a)]
+    it = {"id": f"ppp-t{i:02d}", "type": "translate", "kind": "translate", "q": de, "hint": hint, "answers": answers}
+    if i - 1 in TRANSLATE_WHY: it["why"] = TRANSLATE_WHY[i - 1]
+    items.append(it)
+
+ERRORS = [  # (falscher Satz, richtig, [falsche Alternativen], Erklärung)
+ ("I am waiting here since two hours.", "I have been waiting here for two hours.", ["I have been waiting here since two hours.", "I am waiting here for two hours."], "Dauer (two hours) → **for**; und kein Präsens, sondern have been waiting."),
+ ("She is living in Berlin since 2020.", "She has been living in Berlin since 2020.", ["She has been living in Berlin for 2020.", "She lives in Berlin since 2020."], "Zeitpunkt (2020) → **since**; mit „has been living“."),
+ ("We have been knowing each other for years.", "We have known each other for years.", ["We know each other for years.", "We have been known each other for years."], "„know“ ist ein Zustandsverb – ohne -ing: have known."),
+ ("He has been wait for me since noon.", "He has been waiting for me since noon.", ["He have been waiting for me since noon.", "He has been waited for me since noon."], "Nach „been“ steht die -ing-Form: waiting."),
+ ("They haven't been talk to each other for days.", "They haven't been talking to each other for days.", ["They hasn't been talking to each other for days.", "They haven't being talking to each other for days."], "have/has + been + Verb-ing – auch in der Verneinung."),
+ ("How long you have been learning English?", "How long have you been learning English?", ["How long you been learning English?", "How long do you have been learning English?"], "In der Frage kommt have **vor** das Subjekt: Have you been …?"),
+ ("I have been having a bike for ages.", "I have had a bike for ages.", ["I have been having a bike since ages.", "I am having a bike for ages."], "„have“ (= besitzen) ist ein Zustandsverb: have had."),
+ ("We have been waiting for eight o'clock.", "We have been waiting since eight o'clock.", ["We are waiting since eight o'clock.", "We are waiting for eight o'clock."], "Eine Uhrzeit ist ein Zeitpunkt → **since**."),
+ ("She has been playing tennis since three hours.", "She has been playing tennis for three hours.", ["She has been playing tennis for three o'clock.", "She is playing tennis since three hours."], "Eine Zeitspanne (three hours) → **for**."),
+ ("Has been it raining since this morning?", "Has it been raining since this morning?", ["Been it has raining since this morning?", "Has it raining been since this morning?"], "Reihenfolge in der Frage: Has + Subjekt + been + Verb-ing."),
+ ("I have been work here since June.", "I have been working here since June.", ["I have been worked here since June.", "I am been working here since June."], "Nach „have been“ steht Verb + -ing."),
+ ("My brother is playing the drums for a year.", "My brother has been playing the drums for a year.", ["My brother has played the drums since a year.", "My brother is playing the drums since a year."], "Eine Handlung, die bis jetzt dauert, braucht present perfect – nicht das Präsens."),
+]
+rng = random.Random(8)
+for i, (wrong, right, alts, why) in enumerate(ERRORS, 1):
+    opts = [right] + alts; rng.shuffle(opts)
+    items.append({"id": f"ppp-e{i:02d}", "type": "error", "kind": "error", "q": wrong, "options": opts, "answer": opts.index(right), "why": why})
+
+MATCH = [  # je Aufgabe 4 Zeilen: (Satzanfang, for/since, Ende) – jedes Ende passt inhaltlich nur zu einem Anfang
+ [("Lara has been collecting stamps", "since", "her grandfather gave her his old album."), ("The football team has been training", "for", "three hours without a break."),
+  ("Mr Evans has been writing his book", "since", "he retired last spring."), ("The tourists have been queuing", "for", "forty minutes to enter the castle.")],
+ [("Our neighbours have been painting their house", "for", "a week, and it still isn't finished."), ("The baby has been crying", "since", "her toy bear fell out of the pram."),
+  ("Jonas has been going to the swimming club", "since", "he moved to this town."), ("The students have been revising", "for", "two hours before tomorrow's test.")],
+ [("My phone has been charging", "since", "I plugged it in at breakfast."), ("The old man has been feeding the pigeons", "for", "forty years, every single morning."),
+  ("It has been snowing", "since", "we woke up, and the roads are white."), ("The band has been rehearsing", "for", "a month before their first concert.")],
+ [("Emma has been learning to juggle", "for", "ten days and can use three balls now."), ("The cat has been hiding under the bed", "since", "the thunderstorm began."),
+  ("My cousins have been living in Canada", "since", "their parents got new jobs there."), ("The builders have been working on the roof", "for", "several days in the hot sun.")],
+]
+for i, rows in enumerate(MATCH, 1):
+    for b, k, e in rows: assert k in ("for", "since")
+    endings = [e for _, _, e in rows]; order = list(range(4)); rng.shuffle(order)
+    items.append({"id": f"ppp-m{i:02d}", "type": "match", "kind": "match", "rows": [{"begin": b, "kind": k, "end": e} for b, k, e in rows],
+                  "endings": [endings[j] for j in order]})
+
+QUESTIONS = [  # (Aussage mit **Gesuchtem**, Frage nach, Lösungen)
+ ("I've been practising the piano **for two hours**.", "Dauer · beginne mit „How long“", ["How long have you been {practising|practicing} the piano"]),
+ ("Tom has been waiting **since seven**.", "Dauer · beginne mit „How long“", ["How long has Tom been waiting"]),
+ ("We've been **doing our homework** since lunch.", "Tätigkeit · beginne mit „What“", ["What have you been doing since lunch"]),
+ ("Mia has been feeling ill **for three days**.", "Dauer · beginne mit „How long“", ["How long has Mia been feeling ill"]),
+ ("The kids have been **playing in the garden** all afternoon.", "Tätigkeit · beginne mit „What“", ["What have the {kids|children} been doing all afternoon"]),
+ ("Dad has been working in the garage **since Saturday**.", "Dauer · beginne mit „How long“", ["How long has Dad been working in the garage"]),
+ ("**Our neighbours** have been making noise since six.", "Person · beginne mit „Who“", ["Who has been making noise since six"]),
+ ("Sara has been learning **Italian** for a year.", "Sache · beginne mit „What“", ["What has Sara been learning for a year"]),
+ ("They've been walking **for hours**.", "Dauer · beginne mit „How long“", ["How long have they been walking"]),
+ ("Jan has been **cooking** since four.", "Tätigkeit · beginne mit „What“", ["What has Jan been doing since four"]),
+]
+for i, (stmt, ask, ans) in enumerate(QUESTIONS, 1):
+    items.append({"id": f"ppp-q{i:02d}", "type": "question", "kind": "question", "q": stmt, "ask": ask, "answers": [v for a in ans for v in expand(a)]})
+
 ids = [x["id"] for x in items]; assert len(ids) == len(set(ids))
 out = {"topics": [{"id": "ppp", "title": "Present perfect progressive", "subtitle": "mit for und since", "rules": RULES, "items": items}]}
 p = pathlib.Path(__file__).resolve().parent.parent / "data" / "grammar8.json"
 p.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
-print(len(RULES), "Regelkarten,", len(items), "Aufgaben:", {k: sum(1 for x in items if x["kind"] == k) for k in ("order", "gap", "forsince", "form")})
+print(len(RULES), "Regelkarten,", len(items), "Aufgaben:", {k: sum(1 for x in items if x["kind"] == k) for k in ("order", "gap", "forsince", "form", "translate", "error", "match", "question")})
