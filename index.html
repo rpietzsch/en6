@@ -79,7 +79,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const retryOn = () => S.settings.retry !== false;   // falsche Aufgaben in derselben Runde nochmal stellen?
+const retryOn = () => S.settings.retry === true;   // falsche Aufgaben in derselben Runde nochmal stellen? (Standard: nein)
 const hl = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");   // **Wort** hervorheben
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const INTERVALS = [1, 3, 7, 14, 30];            // Box 0..4 -> Tage bis zur nächsten Wiederholung
@@ -242,11 +242,14 @@ function newIdsForToday(extra = 0) {
   if (S.daily.newIds.length < want) {
     let pool = scoped().filter(w => card(w.id).box === -1 && !S.daily.newIds.includes(w.id));
     if (S.settings.order === "random") pool = shuffle(pool);
-    S.daily.newIds.push(...pool.slice(0, want - S.daily.newIds.length).map(w => w.id));
+    const seen = new Set(); S.daily.newIds.forEach(id => wKeys(BY_ID.get(id)).forEach(k => seen.add(k)));
+    S.daily.newIds.push(...uniqWords(pool.map(w => w.id), seen).slice(0, want - S.daily.newIds.length));
     save();
   }
   return S.daily.newIds.filter(id => card(id).box === -1);
 }
+const wKeys = w => ["e:" + w.en.toLowerCase().split(":")[0].replace(/[^a-z ]/g, "").trim(), "d:" + w.de.toLowerCase().replace(/\s*\(.*?\)/g, "").replace(/[^a-zäöüß ]/g, "").trim()];
+const uniqWords = (ids, seen = new Set()) => ids.filter(id => { const ks = wKeys(BY_ID.get(id)); if (ks.some(k => seen.has(k))) return false; ks.forEach(k => seen.add(k)); return true; });   // Wörter mit gleichem Stichwort oder gleicher Übersetzung (z. B. lie, dress) nur einmal pro Runde
 const dirFor = () => Math.random() < .5 ? "en2de" : "de2en";
 
 /* ---------- Ansichten ---------- */
@@ -317,6 +320,7 @@ function a1Menu() {
 }
 
 function startSimple(title, ids, msg, mode) {
+  ids = uniqWords(ids);
   if (!ids.length) { alert(msg || "Keine Wörter verfügbar."); return; }
   sess = { title, steps: ids.map(id => ({ type: "ask", id, dir: mode === "listen" ? "listen" : dirFor() })), i: 0, right: 0, total: 0, retried: new Set() };
   render();
@@ -326,8 +330,9 @@ function startDay() {
   const sc = scoped();
   if (!sc.length) { alert("Im Lernbereich sind keine Wörter. Bitte die Einstellungen prüfen."); return; }
   setRoute("/6/tagesrunde");
-  const due = shuffle(dueIds()).slice(0, 15);
-  const fresh = newIdsForToday();
+  const seenW = new Set();
+  const due = uniqWords(shuffle(dueIds()), seenW).slice(0, 15);
+  const fresh = uniqWords(newIdsForToday(), seenW);
   const steps = [];
   due.forEach(id => steps.push({ type: "ask", id, dir: dirFor(), phase: "Wiederholen" }));
   if (fresh.length) {
@@ -335,9 +340,9 @@ function startDay() {
     fresh.forEach(id => steps.push({ type: "intro", id, phase: "Neue Wörter" }));
     shuffle(fresh).forEach(id => steps.push({ type: "ask", id, dir: "de2en", phase: "Neue Wörter abfragen", fresh: true }));
   }
-  const mixPool = sc.filter(w => card(w.id).box >= 0 && !due.includes(w.id) && !fresh.includes(w.id));
+  const mixPool = sc.filter(w => card(w.id).box >= 0 && !due.includes(w.id) && !fresh.includes(w.id) && !wKeys(w).some(k => seenW.has(k)));
   const probs = mixPool.filter(w => isProblem(w.id)), rest = shuffle(mixPool.filter(w => !isProblem(w.id)));
-  const mix = shuffle([...shuffle(probs).slice(0, 4), ...rest]).slice(0, 8);
+  const mix = uniqWords(shuffle([...shuffle(probs).slice(0, 4), ...rest]).map(w => w.id), seenW).slice(0, 8).map(id => BY_ID.get(id));
   mix.forEach(w => steps.push({ type: "ask", id: w.id, dir: dirFor(), phase: "Gemischte Abfrage" }));
   const sentWords = shuffle([...fresh, ...probs.map(w => w.id)]).slice(0, 3);
   sentWords.forEach(id => steps.push({ type: "sentence", id, phase: "Eigene Sätze" }));
@@ -424,6 +429,7 @@ function ask(s, head) {
   }
 }
 function finishCard(s, ok) {
+  if (s.finished) return; s.finished = true;
   s.done = true; sess.total++; if (ok) sess.right++;
   const c = card(s.id);
   if (!ok) {
@@ -570,6 +576,7 @@ function verbStep(s, head) {
   inputs.forEach((inp, i) => inp.addEventListener("keydown", e => { if (e.key === "Enter") { i < inputs.length - 1 ? inputs[i + 1].focus() : go(); } }));
 }
 function finishVerb(s, ok) {
+  if (s.finished) return; s.finished = true;
   s.done = true; sess.total++; if (ok) sess.right++;
   const key = vKey(s.base), c = card(key);
   if (!ok) {
@@ -744,6 +751,7 @@ function gramStep(s, head) {
   }
 }
 function finishGram(s, ok) {
+  if (s.finished) return; s.finished = true;
   s.done = true; sess.total++; if (ok) sess.right++;
   const key = gKey(s.id), c = card(key);
   if (!ok) {
