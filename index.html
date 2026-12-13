@@ -79,6 +79,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const retryOn = () => S.settings.retry !== false;   // falsche Aufgaben in derselben Runde nochmal stellen?
 const hl = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");   // **Wort** hervorheben
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const INTERVALS = [1, 3, 7, 14, 30];            // Box 0..4 -> Tage bis zur nächsten Wiederholung
@@ -428,7 +429,7 @@ function finishCard(s, ok) {
   if (!ok) {
     grade(s.id, false);
     if (c.wrong >= 3) c.problem = true;
-    if (!sess.retried.has(s.id)) { sess.retried.add(s.id); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "ask", id: s.id, dir: s.dir === "en2de" ? "de2en" : "en2de", phase: "Nochmal versuchen", retry: true }); }
+    if (retryOn() && !sess.retried.has(s.id)) { sess.retried.add(s.id); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "ask", id: s.id, dir: s.dir === "en2de" ? "de2en" : "en2de", phase: "Nochmal versuchen", retry: true }); }
     save();
   } else if (!s.retry) grade(s.id, true);
   else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
@@ -573,7 +574,7 @@ function finishVerb(s, ok) {
   const key = vKey(s.base), c = card(key);
   if (!ok) {
     grade(key, false); if (c.wrong >= 3) c.problem = true;
-    if (!sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "verb", base: s.base, blanks: pickBlanks(c), phase: "Nochmal versuchen", retry: true }); }
+    if (retryOn() && !sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "verb", base: s.base, blanks: pickBlanks(c), phase: "Nochmal versuchen", retry: true }); }
     save();
   } else if (!s.retry) grade(key, true);
   else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
@@ -622,11 +623,32 @@ function gramMenu(tid) {
   $("#bGLearn").onclick = () => startGram(tid, "learn"); $("#bGPractice").onclick = () => startGram(tid, "practice");
 }
 
-function pickGram(t, n) {   // fällige zuerst, dann Problemaufgaben, dann neue, dann der Rest
+const gVerbCache = {};
+function gVerb(it) {   // Hauptverb (-ing-Form) einer Aufgabe, um gleiche „Szenarien“ in einer Runde zu vermeiden
+  if (it.id in gVerbCache) return gVerbCache[it.id];
+  const txt = (it.answers && it.answers[0]) || ((it.q || "") + " " + (it.options ? it.options[it.answer] || "" : ""));
+  const m = txt.match(/been\s+(\w+ing)\b/i) || txt.match(/\b(\w+ing)\b/);
+  const v = m ? m[1].toLowerCase().replace("practicing", "practising").replace("travelling", "traveling") : null;
+  return (gVerbCache[it.id] = ["morning", "evening", "something", "anything", "everything", "nothing", "during"].includes(v) ? null : v);
+}
+function pickGram(t, n) {   // fällige zuerst, dann Problemaufgaben, dann neue, dann der Rest – aber abwechslungsreich
   const pool = gPool(t), now = today(), cs = i => card(gKey(i.id));
   const due = shuffle(pool.filter(i => cs(i).box >= 0 && cs(i).due <= now)), prob = shuffle(pool.filter(i => isProblem(gKey(i.id)) && !due.includes(i)));
   const fresh = shuffle(pool.filter(i => cs(i).box < 0)), rest = shuffle(pool.filter(i => cs(i).box >= 0 && !due.includes(i) && !prob.includes(i)));
-  return shuffle([...new Set([...due.slice(0, 4), ...prob.slice(0, 3), ...fresh.slice(0, 6), ...rest, ...due, ...prob, ...fresh])].slice(0, n));
+  const cand = [...new Set([...due.slice(0, 4), ...prob.slice(0, 3), ...fresh, ...rest, ...due, ...prob])];
+  const kinds = new Set(pool.map(i => i.kind)).size, cap = Math.max(1, Math.ceil(n / kinds));
+  const picks = [], kc = {}, vs = new Set();
+  // Durchgang 1: jede Art höchstens cap-mal und jedes Verb nur einmal; 2: Verben dürfen sich wiederholen; 3: alles
+  for (const pass of [1, 2, 3]) for (const it of cand) {
+    if (picks.length >= n) break; if (picks.includes(it)) continue;
+    const v = gVerb(it);
+    if (pass < 3 && (kc[it.kind] || 0) >= cap) continue;
+    if (pass < 2 && v && vs.has(v)) continue;
+    picks.push(it); kc[it.kind] = (kc[it.kind] || 0) + 1; if (v) vs.add(v);
+  }
+  const out = shuffle(picks);   // gleiche Aufgabenarten möglichst nicht direkt hintereinander
+  for (let i = 1; i < out.length; i++) if (out[i].kind === out[i - 1].kind) { const j = out.findIndex((x, k) => k > i && x.kind !== out[i - 1].kind); if (j > 0) [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
 }
 function startGram(tid, mode) {
   const t = GRAM.find(x => x.id === tid);
@@ -726,7 +748,7 @@ function finishGram(s, ok) {
   const key = gKey(s.id), c = card(key);
   if (!ok) {
     grade(key, false); if (c.wrong >= 3) c.problem = true;
-    if (!sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "gram", id: s.id, phase: "Nochmal versuchen", retry: true }); }
+    if (retryOn() && !sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "gram", id: s.id, phase: "Nochmal versuchen", retry: true }); }
     save();
   } else if (!s.retry) grade(key, true);
   else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
@@ -766,7 +788,8 @@ function settings() {
     <select id="perDay">${[5, 8, 10, 12, 15, 20].map(n => `<option ${n === st.perDay ? "selected" : ""}>${n}</option>`).join("")}</select>
     <p><b>Reihenfolge neuer Wörter</b></p><select id="order"><option value="abc" ${st.order === "abc" ? "selected" : ""}>alphabetisch (wie in der Wortliste)</option><option value="random" ${st.order === "random" ? "selected" : ""}>gemischt</option></select>
     <p><b>Antwort-Art</b></p><select id="input"><option value="type" ${st.input === "type" ? "selected" : ""}>Eintippen (wird geprüft)</option><option value="self" ${st.input === "self" ? "selected" : ""}>Laut sagen, dann selbst bewerten</option></select>
-    <p><label class="chk"><input type="checkbox" id="forms" ${st.forms ? "checked" : ""}> Verbformen („siehe …“, z. B. <i>bought</i>) mitlernen</label></p></div>
+    <p><label class="chk"><input type="checkbox" id="forms" ${st.forms ? "checked" : ""}> Verbformen („siehe …“, z. B. <i>bought</i>) mitlernen</label></p>
+    <p><label class="chk"><input type="checkbox" id="retry" ${retryOn() ? "checked" : ""}> Falsche Aufgaben in derselben Runde nochmal stellen</label></p></div>
   <div class="card"><b>Lernbereich</b><div class="mute">Welche Wörter sind gerade dran (z. B. nur die Wörter der aktuellen Unit)?</div>
     <select id="scopeType" style="margin:8px 0"><option value="all" ${st.scopeType === "all" ? "selected" : ""}>Alle Wörter</option><option value="letters" ${st.scopeType === "letters" ? "selected" : ""}>Nach Anfangsbuchstaben</option>${unitNames.length ? `<option value="unit" ${st.scopeType === "unit" ? "selected" : ""}>Nach Unit</option>` : ""}</select>
     <div class="chips" id="chips"></div></div>
@@ -791,6 +814,7 @@ function settings() {
   $("#order").onchange = () => { st.order = $("#order").value; save(); };
   $("#input").onchange = () => { st.input = $("#input").value; save(); };
   $("#forms").onchange = () => { st.forms = $("#forms").checked; save(); };
+  $("#retry").onchange = () => { st.retry = $("#retry").checked; save(); };
   chips();
   $("#uSave").onclick = () => {
     const n = $("#uName").value.trim(), ws = $("#uWords").value.split(/[\n,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
