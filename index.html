@@ -79,7 +79,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const retryOn = () => S.settings.retry === true;   // falsche Aufgaben in derselben Runde nochmal stellen? (Standard: nein)
+const retryOn = () => S.settings.retry !== false;   // falsche Aufgaben in derselben Runde nochmal stellen? (Standard: ja; sonst kommt stattdessen eine neue Aufgabe dazu)
 const seenToday = key => card(key).sd === today();   // in einer heutigen Runde schon gestellt?
 const markSeen = keys => { const t = today(); keys.forEach(k => { card(k).sd = t; }); save(); };
 const unseenFirst = (list, keyFn) => [...list.filter(x => !seenToday(keyFn(x))), ...list.filter(x => seenToday(keyFn(x)))];   // heute noch nicht Gestelltes zuerst
