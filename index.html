@@ -80,6 +80,18 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const retryOn = () => S.settings.retry === true;   // falsche Aufgaben in derselben Runde nochmal stellen? (Standard: nein)
+const seenToday = key => card(key).sd === today();   // in einer heutigen Runde schon gestellt?
+const markSeen = keys => { const t = today(); keys.forEach(k => { card(k).sd = t; }); save(); };
+const unseenFirst = (list, keyFn) => [...list.filter(x => !seenToday(keyFn(x))), ...list.filter(x => seenToday(keyFn(x)))];   // heute noch nicht Gestelltes zuerst
+function addExtra() {   // Wiederholung aus: falsche Aufgabe wird durch eine NEUE Aufgabe ersetzt, die Rundenlänge schrumpft nicht
+  if (!sess.more) return;
+  const orig = sess.orig || (sess.orig = sess.steps.length); sess.extras = sess.extras || 0;
+  if (sess.extras >= Math.ceil(orig / 2)) return;
+  const add = sess.more(); if (!add) return;
+  const arr = [].concat(add); sess.steps.splice(Math.min(sess.steps.length, sess.i + 3), 0, ...arr); sess.extras++;
+  markSeen(arr.map(x => x.type === "verb" || x.type === "vlearn" ? vKey(x.base) : x.type === "gram" ? gKey(x.id) : x.id));
+}
+const stepKey = x => x.type === "verb" || x.type === "vlearn" ? vKey(x.base) : x.type === "gram" ? gKey(x.id) : x.id;
 const hl = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");   // **Wort** hervorheben
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const INTERVALS = [1, 3, 7, 14, 30];            // Box 0..4 -> Tage bis zur nächsten Wiederholung
@@ -289,9 +301,9 @@ function home() {
   bindGrade();
   $("#bSet").onclick = settings;
   $("#bDay").onclick = startDay;
-  $("#bProb").onclick = () => startSimple("Problemwörter", shuffle(sc.filter(w => isProblem(w.id)).map(w => w.id)).slice(0, 10));
-  $("#bFree").onclick = () => { const l = sc.filter(w => card(w.id).box >= 0).map(w => w.id); startSimple("Freies Üben", shuffle(l).slice(0, 12), l.length ? "" : "Noch keine Wörter gelernt – starte zuerst die Tagesrunde."); };
-  if (CAN_SPEAK) $("#bListen").onclick = () => { const l = sc.filter(w => card(w.id).box >= 0).map(w => w.id); startSimple("Hören & Schreiben", shuffle(l).slice(0, 10), l.length ? "" : "Noch keine Wörter gelernt.", "listen"); };
+  $("#bProb").onclick = () => startSimple("Problemwörter", unseenFirst(shuffle(sc.filter(w => isProblem(w.id)).map(w => w.id)), x => x).slice(0, 10));
+  $("#bFree").onclick = () => { const l = sc.filter(w => card(w.id).box >= 0).map(w => w.id); startSimple("Freies Üben", unseenFirst(shuffle(l), x => x).slice(0, 12), l.length ? "" : "Noch keine Wörter gelernt – starte zuerst die Tagesrunde."); };
+  if (CAN_SPEAK) $("#bListen").onclick = () => { const l = sc.filter(w => card(w.id).box >= 0).map(w => w.id); startSimple("Hören & Schreiben", unseenFirst(shuffle(l), x => x).slice(0, 10), l.length ? "" : "Noch keine Wörter gelernt.", "listen"); };
   $("#bList").onclick = list;
   $("#bA1").onclick = a1Menu;
   $("#bVerbs").onclick = verbMenu;
@@ -314,15 +326,29 @@ function a1Menu() {
   $("#bGo").onclick = () => {
     const ws = a1Words(S.settings.a1Units || []), t = today();
     const due = shuffle(ws.filter(w => card(w.id).box >= 0 && card(w.id).due <= t)), fresh = shuffle(ws.filter(w => card(w.id).box < 0));
-    const ids = [...due, ...fresh].slice(0, 12).map(w => w.id);
+    const ids = [...unseenFirst(due, w => w.id), ...fresh].slice(0, 12).map(w => w.id);
     startSimple("Access 1 festigen", ids, "In dieser Auswahl gibt es nichts zu üben.");
   };
 }
 
+function wordMore(mode) {   // Ersatzaufgabe: ein anderes bereits gelerntes Wort (Access 2 oder Access 1), das in der Runde noch nicht vorkam
+  return () => {
+    const used = new Set(sess.steps.filter(x => x.type === "ask" || x.type === "intro").map(x => x.id)), seen = new Set();
+    used.forEach(id => wKeys(BY_ID.get(id)).forEach(k => seen.add(k)));
+    const first = BY_ID.get([...used][0]), a1 = first && first.deck === "a1";
+    const pool = (a1 ? a1Words(S.settings.a1Units || []) : scoped()).filter(w => card(w.id).box >= 0 || a1).map(w => w.id).filter(id => !used.has(id));
+    const id = uniqWords(unseenFirst(shuffle(pool), x => x), seen)[0];
+    if (id != null) return { type: "ask", id, dir: mode === "listen" ? "listen" : dirFor() };
+    if (a1 || mode === "listen") return null;
+    const nid = uniqWords(shuffle(scoped().filter(w => card(w.id).box === -1 && !used.has(w.id)).map(w => w.id)), seen)[0];   // noch nichts Gelerntes übrig: ein neues Wort mit Lernkarte
+    return nid == null ? null : [{ type: "intro", id: nid, phase: "Neue Wörter" }, { type: "ask", id: nid, dir: "de2en", phase: "Neue Wörter abfragen", fresh: true }];
+  };
+}
 function startSimple(title, ids, msg, mode) {
   ids = uniqWords(ids);
   if (!ids.length) { alert(msg || "Keine Wörter verfügbar."); return; }
-  sess = { title, steps: ids.map(id => ({ type: "ask", id, dir: mode === "listen" ? "listen" : dirFor() })), i: 0, right: 0, total: 0, retried: new Set() };
+  sess = { title, steps: ids.map(id => ({ type: "ask", id, dir: mode === "listen" ? "listen" : dirFor() })), i: 0, right: 0, total: 0, retried: new Set(), more: wordMore(mode) };
+  markSeen(ids);
   render();
 }
 
@@ -342,12 +368,13 @@ function startDay() {
   }
   const mixPool = sc.filter(w => card(w.id).box >= 0 && !due.includes(w.id) && !fresh.includes(w.id) && !wKeys(w).some(k => seenW.has(k)));
   const probs = mixPool.filter(w => isProblem(w.id)), rest = shuffle(mixPool.filter(w => !isProblem(w.id)));
-  const mix = uniqWords(shuffle([...shuffle(probs).slice(0, 4), ...rest]).map(w => w.id), seenW).slice(0, 8).map(id => BY_ID.get(id));
+  const mix = uniqWords(unseenFirst(shuffle([...shuffle(probs).slice(0, 4), ...rest]), w => w.id).map(w => w.id), seenW).slice(0, 8).map(id => BY_ID.get(id));
   mix.forEach(w => steps.push({ type: "ask", id: w.id, dir: dirFor(), phase: "Gemischte Abfrage" }));
   const sentWords = shuffle([...fresh, ...probs.map(w => w.id)]).slice(0, 3);
   sentWords.forEach(id => steps.push({ type: "sentence", id, phase: "Eigene Sätze" }));
   if (!steps.length) { alert("Heute ist nichts mehr zu tun – super! 🎉"); return; }
-  sess = { title: "Tagesrunde", steps, i: 0, right: 0, total: 0, retried: new Set() };
+  sess = { title: "Tagesrunde", steps, i: 0, right: 0, total: 0, retried: new Set(), more: wordMore() };
+  markSeen(steps.filter(x => x.type === "ask" || x.type === "intro").map(x => x.id));
   render();
 }
 
@@ -435,7 +462,8 @@ function finishCard(s, ok) {
   if (!ok) {
     grade(s.id, false);
     if (c.wrong >= 3) c.problem = true;
-    if (retryOn() && !sess.retried.has(s.id)) { sess.retried.add(s.id); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "ask", id: s.id, dir: s.dir === "en2de" ? "de2en" : "en2de", phase: "Nochmal versuchen", retry: true }); }
+    if (retryOn()) { if (!sess.retried.has(s.id)) { sess.retried.add(s.id); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "ask", id: s.id, dir: s.dir === "en2de" ? "de2en" : "en2de", phase: "Nochmal versuchen", retry: true }); } }
+    else if (!s.retry) addExtra();
     save();
   } else if (!s.retry) grade(s.id, true);
   else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
@@ -513,7 +541,7 @@ function pickVerbs(n) {   // fällige zuerst, dann Problemverben, dann neue, dan
   const pool = vPool(), t = today(), cs = v => card(vKey(v.base));
   const due = shuffle(pool.filter(v => cs(v).box >= 0 && cs(v).due <= t)), prob = shuffle(pool.filter(v => isProblem(vKey(v.base)) && !due.includes(v)));
   const fresh = shuffle(pool.filter(v => cs(v).box < 0)), rest = shuffle(pool.filter(v => cs(v).box >= 0 && !due.includes(v) && !prob.includes(v)));
-  return shuffle([...new Set([...due.slice(0, 5), ...prob.slice(0, 3), ...fresh.slice(0, 5), ...rest, ...due, ...prob, ...fresh])].slice(0, n));
+  return unseenFirst([...new Set([...due.slice(0, 5), ...prob.slice(0, 3), ...fresh.slice(0, 5), ...rest, ...due, ...prob, ...fresh])], v => vKey(v.base)).slice(0, n).sort(() => Math.random() - .5);
 }
 function mixOrder(picks) {   // zufällige Reihenfolge, Testkarte immer erst nach der zugehörigen Lernkarte
   const out = [], rest = picks.slice(), shown = [];
@@ -528,7 +556,11 @@ function startVerbs(mode) {
   setRoute("/6/verben/" + mode);
   const picks = pickVerbs(mode === "learn" ? 12 : 10);
   const steps = mode === "learn" ? picks.map(v => ({ type: "vlearn", base: v.base })) : mode === "test" ? picks.map(v => ({ type: "verb", base: v.base, blanks: pickBlanks(card(vKey(v.base))) })) : mixOrder(picks);
-  sess = { title: mode === "learn" ? "Verben lernen" : mode === "mix" ? "Verben-Mix" : "Verben-Test", steps, i: 0, right: 0, total: 0, retried: new Set() };
+  const usedV = () => new Set(sess.steps.filter(x => x.type === "verb" || x.type === "vlearn").map(x => x.base));
+  sess = { title: mode === "learn" ? "Verben lernen" : mode === "mix" ? "Verben-Mix" : "Verben-Test", steps, i: 0, right: 0, total: 0, retried: new Set(),
+    more: mode === "learn" ? null : () => { const u = usedV(), v = pickVerbs(80).find(x => !u.has(x.base)); if (!v) return null;
+      const test = { type: "verb", base: v.base, blanks: pickBlanks(card(vKey(v.base))) }; return mode === "mix" ? [{ type: "vlearn", base: v.base }, test] : test; } };
+  markSeen(steps.map(x => vKey(x.base)));
   render();
 }
 
@@ -581,7 +613,8 @@ function finishVerb(s, ok) {
   const key = vKey(s.base), c = card(key);
   if (!ok) {
     grade(key, false); if (c.wrong >= 3) c.problem = true;
-    if (retryOn() && !sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "verb", base: s.base, blanks: pickBlanks(c), phase: "Nochmal versuchen", retry: true }); }
+    if (retryOn()) { if (!sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "verb", base: s.base, blanks: pickBlanks(c), phase: "Nochmal versuchen", retry: true }); } }
+    else if (!s.retry) addExtra();
     save();
   } else if (!s.retry) grade(key, true);
   else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
@@ -642,7 +675,7 @@ function pickGram(t, n) {   // fällige zuerst, dann Problemaufgaben, dann neue,
   const pool = gPool(t), now = today(), cs = i => card(gKey(i.id));
   const due = shuffle(pool.filter(i => cs(i).box >= 0 && cs(i).due <= now)), prob = shuffle(pool.filter(i => isProblem(gKey(i.id)) && !due.includes(i)));
   const fresh = shuffle(pool.filter(i => cs(i).box < 0)), rest = shuffle(pool.filter(i => cs(i).box >= 0 && !due.includes(i) && !prob.includes(i)));
-  const cand = [...new Set([...due.slice(0, 4), ...prob.slice(0, 3), ...fresh, ...rest, ...due, ...prob])];
+  const cand = unseenFirst([...new Set([...due.slice(0, 4), ...prob.slice(0, 3), ...fresh, ...rest, ...due, ...prob])], i => gKey(i.id));
   const kinds = new Set(pool.map(i => i.kind)).size, cap = Math.max(1, Math.ceil(n / kinds));
   const picks = [], kc = {}, vs = new Set();
   // Durchgang 1: jede Art höchstens cap-mal und jedes Verb nur einmal; 2: Verben dürfen sich wiederholen; 3: alles
@@ -662,7 +695,10 @@ function startGram(tid, mode) {
   const steps = mode === "learn" ? t.rules.map((r, idx) => ({ type: "grule", tid, idx })) : pickGram(t, 10).map(i => ({ type: "gram", id: i.id }));
   if (!steps.length) { alert("Keine Aufgaben in dieser Auswahl."); return; }
   setRoute("/8/" + tid + "/" + mode);
-  sess = { title: mode === "learn" ? "Regeln" : "Grammatik-Übung", steps, i: 0, right: 0, total: 0, retried: new Set() };
+  const used = () => new Set(sess.steps.filter(x => x.type === "gram").map(x => x.id));
+  sess = { title: mode === "learn" ? "Regeln" : "Grammatik-Übung", steps, i: 0, right: 0, total: 0, retried: new Set(),
+    more: mode === "learn" ? null : () => { const u = used(), it = pickGram(t, 60).find(i => !u.has(i.id)); return it ? { type: "gram", id: it.id } : null; } };
+  markSeen(steps.filter(x => x.type === "gram").map(x => gKey(x.id)));
   render();
 }
 
@@ -756,7 +792,8 @@ function finishGram(s, ok) {
   const key = gKey(s.id), c = card(key);
   if (!ok) {
     grade(key, false); if (c.wrong >= 3) c.problem = true;
-    if (retryOn() && !sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "gram", id: s.id, phase: "Nochmal versuchen", retry: true }); }
+    if (retryOn()) { if (!sess.retried.has(key)) { sess.retried.add(key); sess.steps.splice(Math.min(sess.steps.length, sess.i + 4), 0, { type: "gram", id: s.id, phase: "Nochmal versuchen", retry: true }); } }
+    else if (!s.retry) addExtra();
     save();
   } else if (!s.retry) grade(key, true);
   else { const t = S.days[today()] || (S.days[today()] = { done: 0, right: 0 }); t.done++; save(); }
@@ -797,7 +834,7 @@ function settings() {
     <p><b>Reihenfolge neuer Wörter</b></p><select id="order"><option value="abc" ${st.order === "abc" ? "selected" : ""}>alphabetisch (wie in der Wortliste)</option><option value="random" ${st.order === "random" ? "selected" : ""}>gemischt</option></select>
     <p><b>Antwort-Art</b></p><select id="input"><option value="type" ${st.input === "type" ? "selected" : ""}>Eintippen (wird geprüft)</option><option value="self" ${st.input === "self" ? "selected" : ""}>Laut sagen, dann selbst bewerten</option></select>
     <p><label class="chk"><input type="checkbox" id="forms" ${st.forms ? "checked" : ""}> Verbformen („siehe …“, z. B. <i>bought</i>) mitlernen</label></p>
-    <p><label class="chk"><input type="checkbox" id="retry" ${retryOn() ? "checked" : ""}> Falsche Aufgaben in derselben Runde nochmal stellen</label></p></div>
+    <p><label class="chk"><input type="checkbox" id="retry" ${retryOn() ? "checked" : ""}> Falsche Aufgaben in derselben Runde wiederholen (aus: stattdessen kommt eine neue Aufgabe dazu)</label></p></div>
   <div class="card"><b>Lernbereich</b><div class="mute">Welche Wörter sind gerade dran (z. B. nur die Wörter der aktuellen Unit)?</div>
     <select id="scopeType" style="margin:8px 0"><option value="all" ${st.scopeType === "all" ? "selected" : ""}>Alle Wörter</option><option value="letters" ${st.scopeType === "letters" ? "selected" : ""}>Nach Anfangsbuchstaben</option>${unitNames.length ? `<option value="unit" ${st.scopeType === "unit" ? "selected" : ""}>Nach Unit</option>` : ""}</select>
     <div class="chips" id="chips"></div></div>
